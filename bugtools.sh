@@ -304,17 +304,17 @@ SYS_DEPS_KEYS=(
 # ==============================================================================
 show_banner() {
     [[ "$SHOW_BANNER" != true ]] && return 0
-    echo -e "${BOLD}${CYAN}"
-    cat <<'EOF'
-  ██████╗ ██╗   ██╗ ██████╗ ████████╗ ██████╗  ██████╗ ██╗     ███████╗
-  ██╔══██╗██║   ██║██╔════╝ ╚══██╔══╝██╔═══██╗██╔═══██╗██║     ██╔════╝
-  ██████╔╝██║   ██║██║  ███╗   ██║   ██║   ██║██║   ██║██║     ███████╗
-  ██╔══██╗██║   ██║██║   ██║   ██║   ██║   ██║██║   ██║██║     ╚════██║
-  ██████╔╝╚██████╔╝╚██████╔╝   ██║   ╚██████╔╝╚██████╔╝███████╗███████║
-  ╚═════╝  ╚═════╝  ╚═════╝    ╚═╝    ╚═════╝  ╚═════╝ ╚══════╝╚══════╝
-EOF
-    echo -e "${RESET}  ${BOLD}${MAGENTA}${TOOL_NAME} v${TOOL_VERSION}${RESET} ${DIM}— Bug Bounty Toolchain Installer & Manager${RESET}"
-    echo -e "  ${DIM}Ref: https://docs.projectdiscovery.io/opensource + Community${RESET}\n"
+    echo -e "${DIM}${BLUE}  ┌─────────────────────────────────────────────────────────────────────────┐${RESET}"
+    echo -e "${BOLD}${CYAN}  │  ██████╗ ██╗   ██╗ ██████╗ ████████╗ ██████╗  ██████╗ ██╗     ███████╗  │${RESET}"
+    echo -e "${BOLD}${CYAN}  │  ██╔══██╗██║   ██║██╔════╝ ╚══██╔══╝██╔═══██╗██╔═══██╗██║     ██╔════╝  │${RESET}"
+    echo -e "${BOLD}${BLUE}  │  ██████╔╝██║   ██║██║  ███╗   ██║   ██║   ██║██║   ██║██║     ███████╗  │${RESET}"
+    echo -e "${BOLD}${BLUE}  │  ██╔══██╗██║   ██║██║   ██║   ██║   ██║   ██║██║   ██║██║     ╚════██║  │${RESET}"
+    echo -e "${BOLD}${MAGENTA}  │  ██████╔╝╚██████╔╝╚██████╔╝   ██║   ╚██████╔╝╚██████╔╝███████╗███████║  │${RESET}"
+    echo -e "${BOLD}${MAGENTA}  │  ╚═════╝  ╚═════╝  ╚═════╝    ╚═╝    ╚═════╝  ╚═════╝ ╚══════╝╚══════╝  │${RESET}"
+    echo -e "${DIM}${BLUE}  ├─────────────────────────────────────────────────────────────────────────┤${RESET}"
+    echo -e "  ${DIM}${BLUE}│${RESET}  ${BOLD}${MAGENTA}${TOOL_NAME} v${TOOL_VERSION}${RESET} ${DIM}— Cross-Platform Bug Bounty Toolchain Manager${RESET}          ${DIM}${BLUE}│${RESET}"
+    echo -e "  ${DIM}${BLUE}│${RESET}  ${DIM}github.com/MateusVerass/BugTools  •  docs.projectdiscovery.io${RESET}          ${DIM}${BLUE}│${RESET}"
+    echo -e "${DIM}${BLUE}  └─────────────────────────────────────────────────────────────────────────┘${RESET}\n"
 }
 
 log_msg() {
