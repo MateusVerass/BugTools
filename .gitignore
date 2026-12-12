@@ -1,0 +1,16 @@
+# Logs & local state
+*.log
+logs/
+.venv/
+__pycache__/
+*.pyc
+
+# Secrets & environment
+.env
+*.env
+*.key
+*.pem
+
+# OS artifacts
+.DS_Store
+Thumbs.db
