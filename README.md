@@ -4,6 +4,7 @@
 
 **Cross-Platform Bug Bounty Toolchain Installer & Manager**
 
+[![CI](https://github.com/MateusVerass/BugTools/actions/workflows/ci.yml/badge.svg)](https://github.com/MateusVerass/BugTools/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-Linux%20%7C%20macOS%20%7C%20WSL-brightgreen.svg)](#supported-platforms)
 [![Bash](https://img.shields.io/badge/Shell-Bash%203.2%2B-orange.svg)](#quick-start)
@@ -43,6 +44,12 @@ Key highlights:
 
 ## Quick Start
 
+### One-Line Install (`curl | bash`)
+```bash
+curl -fsSL https://raw.githubusercontent.com/MateusVerass/BugTools/main/bugtools.sh | bash
+```
+
+### Clone & Run
 ```bash
 git clone https://github.com/MateusVerass/BugTools.git
 cd BugTools
@@ -61,6 +68,7 @@ Once installed, the global `bugtools` command is linked into `~/.local/bin/bugto
 bugtools --list                      # Show all 14 categories and managed tools
 bugtools --check                     # Audit installed vs. missing tools
 bugtools --verify                    # Run runtime smoke-test on core binaries
+bugtools --keys                      # Audit API key configs (subfinder, uncover, shodan, etc.)
 bugtools --update                    # Update PDTM, Nuclei templates, Go/pipx/Git tools
 bugtools --category pd,recon,js      # Install specific categories only
 bugtools --jobs 4                    # Parallel Go builds (default: 4)

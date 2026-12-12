@@ -20,7 +20,8 @@ set -uo pipefail
 #  [01] CONFIGURAÇÃO & DETECÇÃO DE PLATAFORMA (Linux / macOS / WSL)
 # ==============================================================================
 TOOL_NAME="BugTools"
-TOOL_VERSION="2.2.0"
+TOOL_VERSION="2.3.0"
+REPO_RAW_URL="https://raw.githubusercontent.com/MateusVerass/BugTools/main/bugtools.sh"
 
 resolve_path() {
     local target="$1"
@@ -35,12 +36,20 @@ resolve_path() {
     fi
 }
 
-SCRIPT_PATH="$(resolve_path "${BASH_SOURCE[0]}")"
 BUGTOOLS_HOME="${BUGTOOLS_HOME:-$HOME/.bugtools}"
 LOG_DIR="$BUGTOOLS_HOME/logs"
 LOG_FILE="$LOG_DIR/bugtools.log"
 WORDLIST_DIR="$BUGTOOLS_HOME/wordlists"
 GIT_TOOLS_DIR="$BUGTOOLS_HOME/tools"
+
+_src="${BASH_SOURCE[0]:-}"
+if [[ -n "$_src" && -f "$_src" ]]; then
+    SCRIPT_PATH="$(resolve_path "$_src")"
+else
+    # Execução via pipe (ex: curl -fsSL ... | bash)
+    SCRIPT_PATH="$BUGTOOLS_HOME/bugtools.sh"
+fi
+unset _src
 
 # Detecta OS, arquitetura e gerenciador de pacotes
 detect_platform() {
@@ -341,6 +350,7 @@ usage() {
 ${BOLD}OPÇÕES:${RESET}
   --check                  Apenas verifica o que está instalado vs faltando
   --verify                 Executa smoke-test real (--version/--help) nos binários
+  --keys                   Audita arquivos de API Keys (subfinder, uncover, shodan, etc.)
   --update                 Atualiza PDTM, Nuclei templates, Go/pipx tools e wordlists
   --category <lista>       Categorias separadas por vírgula (padrão: all)
                            Opções: all, bootstrap, deps, pd, recon, crawl, fuzz,
@@ -1246,7 +1256,14 @@ EOF
 # ==============================================================================
 create_convenience_symlinks() {
     [[ "$DRY_RUN" == true || "$MODE" == "check" ]] && return 0
-    if [[ ! -e "$HOME/.local/bin/bugtools" ]]; then
+    # Se rodou via curl|bash, salva cópia local em $BUGTOOLS_HOME/bugtools.sh para o symlink funcionar
+    if [[ ! -f "$SCRIPT_PATH" ]]; then
+        mkdir -p "$(dirname "$SCRIPT_PATH")"
+        if curl -fsSL "$REPO_RAW_URL" -o "$SCRIPT_PATH" 2>> "$LOG_FILE"; then
+            chmod +x "$SCRIPT_PATH"
+        fi
+    fi
+    if [[ -f "$SCRIPT_PATH" && ! -e "$HOME/.local/bin/bugtools" ]]; then
         ln -sf "$SCRIPT_PATH" "$HOME/.local/bin/bugtools"
         ok "symlink criado: bugtools -> $SCRIPT_PATH"
     fi
@@ -1452,10 +1469,54 @@ list_all_tools() {
     echo -e "${CYAN}[wordlists]${RESET}  trickest/resolvers -> $WORDLIST_DIR/resolvers.txt"
 }
 
+check_api_keys() {
+    header "Auditoria de API Keys (nenhum segredo é exibido)"
+    local found=0 missing=0
+
+    _check_key_file() {
+        local label="$1" path="$2"
+        if [[ -s "$path" ]]; then
+            ok "$label -> configurado ($path)"
+            found=$((found + 1))
+        else
+            warn "$label -> ausente/vazio ($path)"
+            missing=$((missing + 1))
+        fi
+    }
+
+    _check_key_file "subfinder"  "$HOME/.config/subfinder/provider-config.yaml"
+    _check_key_file "uncover"    "$HOME/.config/uncover/provider-config.yaml"
+    _check_key_file "notify"     "$HOME/.config/notify/provider-config.yaml"
+    _check_key_file "amass"      "$HOME/.config/amass/datasources.yaml"
+    _check_key_file "shodan"     "$HOME/.shodan/api_key"
+    _check_key_file "haktrails"  "$HOME/.config/haktools/haktrails-config.yml"
+    _check_key_file "bbot"       "$HOME/.config/bbot/secrets.yml"
+
+    if [[ -n "${PDCP_API_KEY:-}" ]] || [[ -s "$HOME/.pdcp/credentials.yaml" ]]; then
+        ok "ProjectDiscovery Cloud (PDCP/chaos) -> configurado"
+        found=$((found + 1))
+    else
+        warn "ProjectDiscovery Cloud (PDCP/chaos) -> ausente (export PDCP_API_KEY=... ou pdtm -auth)"
+        missing=$((missing + 1))
+    fi
+
+    if [[ -n "${GITHUB_TOKEN:-}" ]] || (command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1); then
+        ok "GitHub API (pdtm / github-subdomains) -> autenticado"
+        found=$((found + 1))
+    else
+        warn "GitHub API -> não autenticado (rode 'gh auth login' ou export GITHUB_TOKEN=...)"
+        missing=$((missing + 1))
+    fi
+
+    echo ""
+    info "Resumo API Keys: ${GREEN}${found} configuradas${RESET} | ${YELLOW}${missing} pendentes${RESET}"
+    info "Dica: adicione suas chaves gratuitas (Shodan, Censys, VirusTotal, SecurityTrails, Chaos) para multiplicar os resultados de recon."
+}
+
 # Helper para sair sem fechar o terminal se o script foi chamado via 'source'
 safe_exit() {
     local code="${1:-0}"
-    if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then
+    if [[ -n "${BASH_SOURCE[0]:-}" && "${BASH_SOURCE[0]}" != "$0" ]]; then
         return "$code"
     fi
     exit "$code"
@@ -1469,6 +1530,7 @@ parse_args() {
         case "$1" in
             --check)          MODE="check"; shift ;;
             --verify)         MODE="verify"; shift ;;
+            --keys)           MODE="keys"; shift ;;
             --update)         MODE="update"; shift ;;
             --list)           MODE="list"; shift ;;
             --category)       CATEGORIES="${2:-all}"; shift 2 ;;
@@ -1534,6 +1596,11 @@ main() {
         safe_exit 0; return 0
     fi
 
+    if [[ "$MODE" == "keys" ]]; then
+        check_api_keys
+        safe_exit 0; return 0
+    fi
+
     if [[ "$MODE" == "verify" ]]; then
         verify_tools
         print_summary
@@ -1582,8 +1649,8 @@ main() {
     fi
 }
 
-# Suporta execução direta (./bugtools.sh) e via source (source ./bugtools.sh)
-if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+# Suporta execução direta (./bugtools.sh), via pipe (curl|bash) e via source (source ./bugtools.sh)
+if [[ -z "${BASH_SOURCE[0]:-}" || "${BASH_SOURCE[0]}" == "$0" ]]; then
     main "$@"
 else
     main "$@" || true

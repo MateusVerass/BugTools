@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  lint-and-test:
+    name: Validate (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ ubuntu-latest, macos-latest ]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Bash syntax check (bash -n)
+        run: bash -n bugtools.sh
+
+      - name: Check Bash 3.2 compatibility (no Bash 4+isms)
+        run: |
+          if grep -nE '\$\{[^}]*,,\}|\$\{[^}]*\^\^\}|declare -A' bugtools.sh; then
+            echo "Found Bash 4+ syntax incompatible with macOS Bash 3.2"
+            exit 1
+          fi
+
+      - name: ShellCheck (errors)
+        if: runner.os == 'Linux'
+        run: shellcheck -S error bugtools.sh
+
+      - name: CLI smoke tests (--version, --help, --list, --keys, source, pipe)
+        run: |
+          chmod +x bugtools.sh
+          ./bugtools.sh --version
+          ./bugtools.sh --help --no-banner > /dev/null
+          ./bugtools.sh --list --no-banner > /dev/null
+          ./bugtools.sh --keys --no-banner > /dev/null
+          bash -c 'source ./bugtools.sh --version'
+          cat bugtools.sh | bash -s -- --version
