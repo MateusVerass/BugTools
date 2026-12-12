@@ -330,8 +330,7 @@ header() { echo -e "\n${BOLD}${BLUE}═══ $* ═══${RESET}"; }
 
 usage() {
     show_banner
-    cat <<EOF
-${BOLD}USO:${RESET}
+    printf '%b\n' "${BOLD}USO:${RESET}
   bugtools [OPÇÕES]
   $0 [OPÇÕES]
 
@@ -357,8 +356,7 @@ ${BOLD}EXEMPLOS:${RESET}
   bugtools --verify
   bugtools --category pd,recon,vuln
   bugtools --update
-  bugtools --configure-path
-EOF
+  bugtools --configure-path"
 }
 
 has_category() {
