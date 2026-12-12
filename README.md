@@ -69,6 +69,7 @@ bugtools --list                      # Show all 14 categories and managed tools
 bugtools --check                     # Audit installed vs. missing tools
 bugtools --verify                    # Run runtime smoke-test on core binaries
 bugtools --keys                      # Audit API key configs (subfinder, uncover, shodan, etc.)
+bugtools --init-keys                 # Generate chmod 600 templates for missing API key configs
 bugtools --update                    # Update PDTM, Nuclei templates, Go/pipx/Git tools
 bugtools --category pd,recon,js      # Install specific categories only
 bugtools --jobs 4                    # Parallel Go builds (default: 4)

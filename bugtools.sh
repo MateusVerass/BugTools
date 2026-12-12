@@ -20,7 +20,7 @@ set -uo pipefail
 #  [01] CONFIGURAÇÃO & DETECÇÃO DE PLATAFORMA (Linux / macOS / WSL)
 # ==============================================================================
 TOOL_NAME="BugTools"
-TOOL_VERSION="2.3.0"
+TOOL_VERSION="2.4.0"
 REPO_RAW_URL="https://raw.githubusercontent.com/MateusVerass/BugTools/main/bugtools.sh"
 
 resolve_path() {
@@ -351,6 +351,7 @@ ${BOLD}OPÇÕES:${RESET}
   --check                  Apenas verifica o que está instalado vs faltando
   --verify                 Executa smoke-test real (--version/--help) nos binários
   --keys                   Audita arquivos de API Keys (subfinder, uncover, shodan, etc.)
+  --init-keys              Cria templates vazios (chmod 600) para API Keys ausentes
   --update                 Atualiza PDTM, Nuclei templates, Go/pipx tools e wordlists
   --category <lista>       Categorias separadas por vírgula (padrão: all)
                            Opções: all, bootstrap, deps, pd, recon, crawl, fuzz,
@@ -683,6 +684,41 @@ check_prereqs() {
 #  [05] INSTALADORES POR CATEGORIA
 # ==============================================================================
 
+install_massdns_fallback() {
+    if command -v massdns >/dev/null 2>&1; then
+        ok "massdns ($(command -v massdns))"
+        return 0
+    fi
+    if [[ "$MODE" == "check" ]]; then
+        return 0
+    fi
+    if [[ "$DRY_RUN" == true ]]; then
+        info "[DRY-RUN] Compilar blechschmidt/massdns -> $HOME/.local/bin/massdns"
+        return 0
+    fi
+    if ! command -v make >/dev/null 2>&1 || ! command -v gcc >/dev/null 2>&1; then
+        warn "massdns: make/gcc indisponíveis para build user-local"
+        return 0
+    fi
+
+    local tmp_md
+    tmp_md="$(mktemp -d)"
+    TMP_PATHS+=("$tmp_md")
+    info "Compilando massdns (user-local, sem sudo) -> ~/.local/bin/massdns..."
+    if git clone --depth 1 https://github.com/blechschmidt/massdns.git "$tmp_md/massdns" >> "$LOG_FILE" 2>&1 \
+        && make -C "$tmp_md/massdns" >> "$LOG_FILE" 2>&1 \
+        && [[ -x "$tmp_md/massdns/bin/massdns" ]]; then
+        mkdir -p "$HOME/.local/bin"
+        cp -f "$tmp_md/massdns/bin/massdns" "$HOME/.local/bin/massdns"
+        chmod +x "$HOME/.local/bin/massdns"
+        ok "massdns compilado e instalado em $HOME/.local/bin/massdns"
+        CNT_INSTALLED=$((CNT_INSTALLED + 1))
+    else
+        warn "massdns: falha na compilação user-local (veja $LOG_FILE)"
+    fi
+    rm -rf "$tmp_md"
+}
+
 install_system_deps() {
     header "Dependências de Sistema ($OS_TYPE/$ARCH_TYPE via $PKG_MGR)"
     if [[ "$INSTALL_SYS_DEPS" != true ]]; then
@@ -747,6 +783,9 @@ install_system_deps() {
     else
         warn "Sem sudo sem senha. Rode manualmente: $install_cmd"
     fi
+
+    # Garante massdns user-local (usado por puredns/shuffledns) mesmo sem sudo ou em distros sem pacote
+    install_massdns_fallback
 }
 
 install_pd_suite() {
@@ -1469,6 +1508,89 @@ list_all_tools() {
     echo -e "${CYAN}[wordlists]${RESET}  trickest/resolvers -> $WORDLIST_DIR/resolvers.txt"
 }
 
+init_api_key_templates() {
+    header "Inicializando Templates de API Keys (chmod 600 — sem sobrescrever existentes)"
+    local created=0 skipped=0
+
+    _write_template() {
+        local label="$1" path="$2" content="$3"
+        mkdir -p "$(dirname "$path")"
+        if [[ -s "$path" ]]; then
+            ok "$label -> já existe ($path)"
+            skipped=$((skipped + 1))
+            return 0
+        fi
+        if [[ "$DRY_RUN" == true ]]; then
+            info "[DRY-RUN] Criar template $label -> $path"
+            return 0
+        fi
+        printf '%s\n' "$content" > "$path"
+        chmod 600 "$path"
+        ok "$label -> template criado ($path)"
+        created=$((created + 1))
+    }
+
+    _write_template "subfinder" "$HOME/.config/subfinder/provider-config.yaml" \
+"# Subfinder API keys (https://docs.projectdiscovery.io/tools/subfinder/install#post-install-configuration)
+shodan: []
+censys: []
+virustotal: []
+securitytrails: []
+chaos: []
+github: []
+bevigil: []
+fullhunt: []"
+
+    _write_template "uncover" "$HOME/.config/uncover/provider-config.yaml" \
+"# Uncover search engine API keys
+shodan: []
+censys: []
+fofa: []
+quake: []
+hunter: []
+zoomeye: []"
+
+    _write_template "notify" "$HOME/.config/notify/provider-config.yaml" \
+"# Notify webhook config (Discord / Slack / Telegram)
+discord:
+  - id: \"bugtools\"
+    discord_channel: \"recon\"
+    discord_username: \"BugTools\"
+    discord_format: \"{{data}}\"
+    discord_webhook_url: \"\""
+
+    _write_template "amass" "$HOME/.config/amass/datasources.yaml" \
+"# OWASP Amass data source credentials
+datasources:
+  - name: Shodan
+    creds:
+      account:
+        apikey: \"\"
+  - name: VirusTotal
+    creds:
+      account:
+        apikey: \"\""
+
+    _write_template "haktrails" "$HOME/.config/haktools/haktrails-config.yml" \
+"# SecurityTrails API key for haktrails
+securitytrails:
+  key: \"\""
+
+    _write_template "bbot" "$HOME/.config/bbot/secrets.yml" \
+"# BBOT module API keys
+modules:
+  shodan_dns:
+    api_key: \"\"
+  virustotal:
+    api_key: \"\"
+  securitytrails:
+    api_key: \"\""
+
+    echo ""
+    info "Templates criados: ${GREEN}${created}${RESET} | Já existentes: ${CYAN}${skipped}${RESET}"
+    info "Para Shodan CLI: rode 'shodan init <SUA_CHAVE>' | Para ProjectDiscovery Cloud: 'pdtm -auth'"
+}
+
 check_api_keys() {
     header "Auditoria de API Keys (nenhum segredo é exibido)"
     local found=0 missing=0
@@ -1531,6 +1653,7 @@ parse_args() {
             --check)          MODE="check"; shift ;;
             --verify)         MODE="verify"; shift ;;
             --keys)           MODE="keys"; shift ;;
+            --init-keys)      MODE="init-keys"; shift ;;
             --update)         MODE="update"; shift ;;
             --list)           MODE="list"; shift ;;
             --category)       CATEGORIES="${2:-all}"; shift 2 ;;
@@ -1598,6 +1721,11 @@ main() {
 
     if [[ "$MODE" == "keys" ]]; then
         check_api_keys
+        safe_exit 0; return 0
+    fi
+
+    if [[ "$MODE" == "init-keys" ]]; then
+        init_api_key_templates
         safe_exit 0; return 0
     fi
 
