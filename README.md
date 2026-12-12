@@ -48,11 +48,11 @@ git clone https://github.com/MateusVerass/BugTools.git
 cd BugTools
 chmod +x bugtools.sh
 
-# Full installation (runtimes + all categories + shell PATH setup)
-./bugtools.sh --configure-path
+# Full installation (runtimes + all categories + automatic shell PATH setup + auto-reload)
+./bugtools.sh --reload
 
-# Reload your shell
-source ~/.bashrc   # or source ~/.zshrc
+# Or run via source to apply PATH directly to your current shell session
+source ./bugtools.sh
 ```
 
 Once installed, the global `bugtools` command is linked into `~/.local/bin/bugtools`:

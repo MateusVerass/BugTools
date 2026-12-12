@@ -88,6 +88,9 @@ detect_platform() {
 }
 detect_platform
 
+# Guarda PATH original do shell pai (para saber se precisa recarregar no fim)
+ORIG_PATH="${PATH:-}"
+
 # Prioridade correta no PATH: evita conflito /usr/bin/httpx (Python) vs PD httpx
 # Inclui Go user-local (~/.local/go/bin) e Homebrew (/opt/homebrew/bin)
 export PATH="$HOME/.pdtm/go/bin:$HOME/go/bin:$HOME/.local/go/bin:$HOME/.local/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
@@ -116,7 +119,8 @@ MODE="install"          # install | check | verify | update | list
 CATEGORIES="all"
 JOBS=4
 DRY_RUN=false
-CONFIGURE_PATH=false
+CONFIGURE_PATH=true
+RELOAD_SHELL=false
 INSTALL_SYS_DEPS=true
 AUTO_BOOTSTRAP=true
 SHOW_BANNER=true
@@ -344,7 +348,9 @@ ${BOLD}OPÇÕES:${RESET}
   --jobs <N>               Número de instalações Go em paralelo (padrão: 4)
   --no-sys-deps, --no-apt  Pula instalação de pacotes de sistema (apt/brew/pacman/dnf)
   --no-bootstrap           Não instala runtimes automaticamente (Go, Python/pipx, Rust)
-  --configure-path         Adiciona ~/.pdtm/go/bin e ~/go/bin ao shell rc (bash/zsh/fish)
+  --configure-path         Configura PATH no shell rc (já ativo por padrão no install)
+  --no-path                Não altera arquivos rc do shell (~/.bashrc, ~/.zshrc, etc.)
+  --reload                 Recarrega o shell automaticamente ao final (exec \$SHELL -l)
   --dry-run                Mostra o que seria executado sem alterar o sistema
   --no-banner              Oculta o banner ASCII
   --list                   Lista todas as categorias e ferramentas
@@ -1446,6 +1452,15 @@ list_all_tools() {
     echo -e "${CYAN}[wordlists]${RESET}  trickest/resolvers -> $WORDLIST_DIR/resolvers.txt"
 }
 
+# Helper para sair sem fechar o terminal se o script foi chamado via 'source'
+safe_exit() {
+    local code="${1:-0}"
+    if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then
+        return "$code"
+    fi
+    exit "$code"
+}
+
 # ==============================================================================
 #  [06] CLI PARSER & ENTRYPOINT
 # ==============================================================================
@@ -1461,26 +1476,28 @@ parse_args() {
             --no-apt|--no-sys-deps) INSTALL_SYS_DEPS=false; shift ;;
             --no-bootstrap)   AUTO_BOOTSTRAP=false; shift ;;
             --configure-path) CONFIGURE_PATH=true; shift ;;
+            --no-path)        CONFIGURE_PATH=false; shift ;;
+            --reload)         RELOAD_SHELL=true; shift ;;
             --dry-run)        DRY_RUN=true; shift ;;
             --no-banner)      SHOW_BANNER=false; shift ;;
             -v|--version)     MODE="version"; shift ;;
             -h|--help)        MODE="help"; shift ;;
-            *)                echo "Opção desconhecida: $1"; usage; exit 1 ;;
+            *)                echo "Opção desconhecida: $1"; usage; safe_exit 1; return 1 ;;
         esac
     done
 
     if [[ "$MODE" == "version" ]]; then
         echo "${TOOL_NAME} v${TOOL_VERSION}"
-        exit 0
+        safe_exit 0; return 0
     fi
     if [[ "$MODE" == "help" ]]; then
         usage
-        exit 0
+        safe_exit 0; return 0
     fi
 
     if ! [[ "$JOBS" =~ ^[1-9][0-9]*$ ]]; then
         echo "Erro: --jobs deve ser um inteiro positivo (recebido: '$JOBS')"
-        exit 1
+        safe_exit 1; return 1
     fi
 }
 
@@ -1508,18 +1525,20 @@ print_summary() {
 }
 
 main() {
-    parse_args "$@"
+    parse_args "$@" || return $?
+    [[ "$MODE" == "version" || "$MODE" == "help" ]] && return 0
     show_banner
 
     if [[ "$MODE" == "list" ]]; then
         list_all_tools
-        exit 0
+        safe_exit 0; return 0
     fi
 
     if [[ "$MODE" == "verify" ]]; then
         verify_tools
         print_summary
-        exit $(( CNT_FAILED > 0 ? 1 : 0 ))
+        local rc=$(( CNT_FAILED > 0 ? 1 : 0 ))
+        safe_exit "$rc"; return "$rc"
     fi
 
     echo -e "  ${DIM}Plataforma:${RESET} $OS_TYPE/$ARCH_TYPE ($PKG_MGR) | ${DIM}Modo:${RESET} $MODE | ${DIM}Categorias:${RESET} $CATEGORIES | ${DIM}Jobs:${RESET} $JOBS"
@@ -1544,10 +1563,28 @@ main() {
     has_category "wordlists" && install_wordlists
     create_convenience_symlinks
 
-    [[ "$CONFIGURE_PATH" == true ]] && configure_shell_path
+    if [[ "$CONFIGURE_PATH" == true && "$MODE" != "check" ]]; then
+        configure_shell_path
+    fi
 
     print_summary
     log_msg "=== END installed=$CNT_INSTALLED skipped=$CNT_SKIPPED failed=$CNT_FAILED ==="
+
+    # Aplica PATH automaticamente se o script foi chamado com 'source', ou recarrega o shell com --reload
+    if [[ "$MODE" != "check" && "$DRY_RUN" != true ]]; then
+        if [[ "$RELOAD_SHELL" == true && -t 0 && -t 1 ]]; then
+            info "Recarregando shell (${SHELL:-/bin/bash}) para ativar o novo PATH..."
+            exec "${SHELL:-/bin/bash}" -l
+        elif [[ "${BASH_SOURCE[0]}" == "$0" ]] && [[ ":$ORIG_PATH:" != *":$HOME/.pdtm/go/bin:"* || ":$ORIG_PATH:" != *":$HOME/.local/bin:"* ]]; then
+            echo ""
+            info "Dica: para ativar no terminal atual sem abrir nova aba, rode: ${BOLD}exec \$SHELL -l${RESET} (ou execute com ${BOLD}--reload${RESET})"
+        fi
+    fi
 }
 
-main "$@"
+# Suporta execução direta (./bugtools.sh) e via source (source ./bugtools.sh)
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    main "$@"
+else
+    main "$@" || true
+fi
