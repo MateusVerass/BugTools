@@ -5,6 +5,8 @@ on:
     branches: [ main ]
   pull_request:
     branches: [ main ]
+  schedule:
+    - cron: '0 6 * * 1'   # Weekly Monday 06:00 UTC health check
 
 jobs:
   lint-and-test:
@@ -32,12 +34,17 @@ jobs:
         if: runner.os == 'Linux'
         run: shellcheck -S error bugtools.sh
 
-      - name: CLI smoke tests (--version, --help, --list, --keys, source, pipe)
+      - name: CLI smoke tests (all modes, profiles, source, pipe)
         run: |
           chmod +x bugtools.sh
           ./bugtools.sh --version
           ./bugtools.sh --help --no-banner > /dev/null
           ./bugtools.sh --list --no-banner > /dev/null
           ./bugtools.sh --keys --no-banner > /dev/null
+          ./bugtools.sh --init-keys --dry-run --no-banner > /dev/null
+          ./bugtools.sh --doctor --no-banner > /dev/null
+          ./bugtools.sh --profile minimal --dry-run --no-banner > /dev/null
+          ./bugtools.sh --profile api --dry-run --no-banner > /dev/null
+          ./bugtools.sh --profile cloud --dry-run --no-banner > /dev/null
           bash -c 'source ./bugtools.sh --version'
           cat bugtools.sh | bash -s -- --version

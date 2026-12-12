@@ -68,14 +68,42 @@ Once installed, the global `bugtools` command is linked into `~/.local/bin/bugto
 bugtools --list                      # Show all 14 categories and managed tools
 bugtools --check                     # Audit installed vs. missing tools
 bugtools --verify                    # Run runtime smoke-test on core binaries
+bugtools --doctor                    # Full environment health check (Go, httpx, ulimit, disk, DNS)
 bugtools --keys                      # Audit API key configs (subfinder, uncover, shodan, etc.)
 bugtools --init-keys                 # Generate chmod 600 templates for missing API key configs
-bugtools --update                    # Update PDTM, Nuclei templates, Go/pipx/Git tools
+bugtools --profile web               # Install a curated profile (full [default], minimal, web, api, cloud)
 bugtools --category pd,recon,js      # Install specific categories only
+bugtools --update                    # Update PDTM, Nuclei templates, Go/pipx/Git tools
+bugtools --self-update               # Update BugTools itself from GitHub
 bugtools --jobs 4                    # Parallel Go builds (default: 4)
 bugtools --dry-run                   # Preview actions without modifying the system
 bugtools --no-sys-deps               # Skip system package manager (no sudo required)
 bugtools --no-bootstrap              # Skip automatic runtime installation
+```
+
+### Installation Profiles (`--profile`)
+
+By default, running `bugtools` installs **`full` (all categories)**. You can also pick a focused profile:
+
+| Profile | Focus | Categories Included |
+|---|---|---|
+| `full` *(default)* | Everything (~100+ tools) | `all` |
+| `minimal` | Fast core setup | `bootstrap,pd,fuzz,utils,wordlists` |
+| `web` | Web application testing | `bootstrap,pd,crawl,fuzz,vuln,js,utils,gf,wordlists` |
+| `api` | REST & GraphQL APIs | `bootstrap,pd,fuzz,js,python,rust,git` |
+| `cloud` | Cloud & secrets auditing | `bootstrap,pd,recon,js,git` |
+
+### Docker
+
+```bash
+# Build full toolchain image (default: BUGTOOLS_PROFILE=full)
+docker build -t bugtools .
+
+# Or build a lighter profile image
+docker build --build-arg BUGTOOLS_PROFILE=minimal -t bugtools:minimal .
+
+# Run interactively with a mounted workspace
+docker run --rm -it -v "$(pwd):/work" bugtools
 ```
 
 All BugTools state (logs, wordlists, resolvers, and cloned Git tools) is stored cleanly under `~/.bugtools` (customizable via `BUGTOOLS_HOME`).

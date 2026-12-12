@@ -1,0 +1,7 @@
+.git
+.github
+assets
+*.log
+README.md
+CHANGELOG.md
+LICENSE

@@ -20,7 +20,7 @@ set -uo pipefail
 #  [01] CONFIGURAÇÃO & DETECÇÃO DE PLATAFORMA (Linux / macOS / WSL)
 # ==============================================================================
 TOOL_NAME="BugTools"
-TOOL_VERSION="2.4.0"
+TOOL_VERSION="3.0.0"
 REPO_RAW_URL="https://raw.githubusercontent.com/MateusVerass/BugTools/main/bugtools.sh"
 
 resolve_path() {
@@ -124,7 +124,8 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 # Defaults
-MODE="install"          # install | check | verify | update | list
+MODE="install"          # install | check | verify | doctor | self-update | keys | init-keys | update | list
+PROFILE="full"          # full (padrão: instala tudo) | minimal | web | api | cloud
 CATEGORIES="all"
 JOBS=4
 DRY_RUN=false
@@ -350,10 +351,14 @@ usage() {
 ${BOLD}OPÇÕES:${RESET}
   --check                  Apenas verifica o que está instalado vs faltando
   --verify                 Executa smoke-test real (--version/--help) nos binários
+  --doctor                 Diagnóstico completo do ambiente (Go, httpx, ulimit, disco, DNS)
+  --self-update            Atualiza o próprio BugTools direto da última versão no GitHub
   --keys                   Audita arquivos de API Keys (subfinder, uncover, shodan, etc.)
   --init-keys              Cria templates vazios (chmod 600) para API Keys ausentes
   --update                 Atualiza PDTM, Nuclei templates, Go/pipx tools e wordlists
-  --category <lista>       Categorias separadas por vírgula (padrão: all)
+  --profile <perfil>       Perfil pronto de instalação (padrão: full = instala tudo)
+                           Opções: full, minimal, web, api, cloud
+  --category <lista>       Categorias separadas por vírgula (sobrescreve --profile)
                            Opções: all, bootstrap, deps, pd, recon, crawl, fuzz,
                                    vuln, js, utils, python, rust, git, gf, wordlists
   --jobs <N>               Número de instalações Go em paralelo (padrão: 4)
@@ -371,9 +376,11 @@ ${BOLD}OPÇÕES:${RESET}
 ${BOLD}EXEMPLOS:${RESET}
   bugtools --check
   bugtools --verify
+  bugtools --doctor
+  bugtools --profile web
   bugtools --category pd,recon,vuln
   bugtools --update
-  bugtools --configure-path"
+  bugtools --self-update"
 }
 
 has_category() {
@@ -1635,6 +1642,156 @@ check_api_keys() {
     info "Dica: adicione suas chaves gratuitas (Shodan, Censys, VirusTotal, SecurityTrails, Chaos) para multiplicar os resultados de recon."
 }
 
+apply_profile() {
+    case "$PROFILE" in
+        full)    CATEGORIES="all" ;;
+        minimal) CATEGORIES="bootstrap,pd,fuzz,utils,wordlists" ;;
+        web)     CATEGORIES="bootstrap,pd,crawl,fuzz,vuln,js,utils,gf,wordlists" ;;
+        api)     CATEGORIES="bootstrap,pd,fuzz,js,python,rust,git" ;;
+        cloud)   CATEGORIES="bootstrap,pd,recon,js,git" ;;
+        *)
+            fail "Perfil desconhecido: '$PROFILE' (use: full, minimal, web, api, cloud)"
+            safe_exit 1; return 1
+            ;;
+    esac
+}
+
+doctor_check() {
+    header "BugTools Doctor — Diagnóstico Completo do Ambiente"
+    local issues=0
+
+    # 1. Plataforma & Shell
+    ok "Plataforma: $OS_TYPE/$ARCH_TYPE | Package Manager: $PKG_MGR | Shell: ${SHELL:-unknown}"
+
+    # 2. Runtimes
+    if go_version_ok; then
+        ok "Go: $(go version | awk '{print $3}') ($(command -v go))"
+    else
+        fail "Go: ausente ou < 1.22 (rode 'bugtools --category bootstrap')"
+        issues=$((issues + 1))
+    fi
+
+    if command -v python3 >/dev/null 2>&1 && command -v pipx >/dev/null 2>&1; then
+        ok "Python: $(python3 --version 2>&1) + pipx $(pipx --version 2>&1)"
+    else
+        warn "Python3 ou pipx ausente (rode 'bugtools --category bootstrap')"
+        issues=$((issues + 1))
+    fi
+
+    if command -v cargo >/dev/null 2>&1; then
+        ok "Rust/Cargo: $(cargo --version 2>&1)"
+    else
+        warn "Rust/Cargo ausente (rode 'bugtools --category bootstrap')"
+    fi
+
+    # 3. Conflito httpx Python vs Go
+    if is_pd_httpx; then
+        ok "httpx: ProjectDiscovery Go ($(command -v httpx)) — sem conflito com Python httpx"
+    elif command -v httpx >/dev/null 2>&1; then
+        fail "httpx: aponta para $(command -v httpx) (possível Python httpx! Rode 'bugtools --configure-path')"
+        issues=$((issues + 1))
+    else
+        warn "httpx: não encontrado no PATH"
+        issues=$((issues + 1))
+    fi
+
+    # 4. massdns + resolvers
+    if command -v massdns >/dev/null 2>&1; then
+        ok "massdns: $(command -v massdns)"
+    else
+        warn "massdns: ausente (puredns/shuffledns precisam dele — rode 'bugtools --category deps')"
+        issues=$((issues + 1))
+    fi
+
+    if [[ -s "$WORDLIST_DIR/resolvers.txt" ]]; then
+        ok "resolvers.txt: $(wc -l < "$WORDLIST_DIR/resolvers.txt" | tr -d ' ') resolvers em $WORDLIST_DIR/resolvers.txt"
+    else
+        warn "resolvers.txt: ausente (rode 'bugtools --category wordlists')"
+    fi
+
+    # 5. File descriptors (ulimit -n)
+    local fd_limit
+    fd_limit="$(ulimit -n 2>/dev/null || echo 0)"
+    if [[ "$fd_limit" =~ ^[0-9]+$ ]] && [[ "$fd_limit" -ge 4096 ]]; then
+        ok "ulimit -n: $fd_limit (bom para scans concorrentes)"
+    else
+        warn "ulimit -n: $fd_limit (recomendado >= 4096 para naabu/httpx/katana; ajuste com 'ulimit -n 65535')"
+    fi
+
+    # 6. Espaço livre em disco
+    local avail_kb
+    avail_kb="$(df -Pk "$HOME" 2>/dev/null | awk 'NR==2 {print $4}')"
+    if [[ "$avail_kb" =~ ^[0-9]+$ ]]; then
+        local avail_gb=$(( avail_kb / 1024 / 1024 ))
+        if [[ "$avail_gb" -ge 3 ]]; then
+            ok "Espaço livre em \$HOME: ~${avail_gb}GB"
+        else
+            warn "Espaço livre em \$HOME baixo (~${avail_gb}GB; recomendado >= 3GB)"
+            issues=$((issues + 1))
+        fi
+    fi
+
+    # 7. Conectividade GitHub / Go
+    if curl -fsSI --max-time 5 https://github.com >/dev/null 2>&1; then
+        ok "Conectividade HTTPS (github.com): OK"
+    else
+        fail "Conectividade HTTPS (github.com): falhou"
+        issues=$((issues + 1))
+    fi
+
+    # 8. GitHub API Auth (evita rate limit no pdtm)
+    if [[ -n "${GITHUB_TOKEN:-}" ]]; then
+        ok "GitHub API Token: configurado (sem rate-limit 403 no pdtm)"
+    else
+        warn "GitHub API Token: ausente (pdtm pode sofrer rate-limit anônimo; rode 'gh auth login')"
+    fi
+
+    echo ""
+    if [[ $issues -eq 0 ]]; then
+        ok "Ambiente saudável! Nenhuma pendência crítica encontrada."
+    else
+        warn "Doctor encontrou $issues ponto(s) de atenção listados acima."
+    fi
+}
+
+self_update_bugtools() {
+    header "BugTools Self-Update"
+    if [[ "$DRY_RUN" == true ]]; then
+        info "[DRY-RUN] Baixar $REPO_RAW_URL -> $SCRIPT_PATH"
+        return 0
+    fi
+
+    local tmp_script
+    tmp_script="$(mktemp)"
+    TMP_PATHS+=("$tmp_script")
+
+    info "Verificando versão mais recente em $REPO_RAW_URL..."
+    if ! curl -fsSL "$REPO_RAW_URL" -o "$tmp_script" 2>> "$LOG_FILE"; then
+        fail "Falha ao baixar atualização de $REPO_RAW_URL"
+        rm -f "$tmp_script"
+        return 1
+    fi
+
+    if ! bash -n "$tmp_script" 2>> "$LOG_FILE"; then
+        fail "Arquivo baixado falhou na validação de sintaxe (bash -n). Abortando."
+        rm -f "$tmp_script"
+        return 1
+    fi
+
+    local new_ver
+    new_ver="$(sed -n 's/^TOOL_VERSION="\([^"]*\)".*/\1/p' "$tmp_script" | head -n 1)"
+    mkdir -p "$(dirname "$SCRIPT_PATH")"
+    cp -f "$tmp_script" "$SCRIPT_PATH"
+    chmod +x "$SCRIPT_PATH"
+    rm -f "$tmp_script"
+
+    if [[ "$new_ver" == "$TOOL_VERSION" ]]; then
+        ok "${TOOL_NAME} já está na versão mais recente (v${TOOL_VERSION})"
+    else
+        ok "${TOOL_NAME} atualizado: v${TOOL_VERSION} -> v${new_ver:-latest} ($SCRIPT_PATH)"
+    fi
+}
+
 # Helper para sair sem fechar o terminal se o script foi chamado via 'source'
 safe_exit() {
     local code="${1:-0}"
@@ -1648,15 +1805,19 @@ safe_exit() {
 #  [06] CLI PARSER & ENTRYPOINT
 # ==============================================================================
 parse_args() {
+    local custom_categories=false
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --check)          MODE="check"; shift ;;
             --verify)         MODE="verify"; shift ;;
+            --doctor)         MODE="doctor"; shift ;;
+            --self-update)    MODE="self-update"; shift ;;
             --keys)           MODE="keys"; shift ;;
             --init-keys)      MODE="init-keys"; shift ;;
             --update)         MODE="update"; shift ;;
             --list)           MODE="list"; shift ;;
-            --category)       CATEGORIES="${2:-all}"; shift 2 ;;
+            --profile)        PROFILE="${2:-full}"; shift 2 ;;
+            --category)       CATEGORIES="${2:-all}"; custom_categories=true; shift 2 ;;
             --jobs)           JOBS="${2:-4}"; shift 2 ;;
             --no-apt|--no-sys-deps) INSTALL_SYS_DEPS=false; shift ;;
             --no-bootstrap)   AUTO_BOOTSTRAP=false; shift ;;
@@ -1683,6 +1844,10 @@ parse_args() {
     if ! [[ "$JOBS" =~ ^[1-9][0-9]*$ ]]; then
         echo "Erro: --jobs deve ser um inteiro positivo (recebido: '$JOBS')"
         safe_exit 1; return 1
+    fi
+
+    if [[ "$custom_categories" != true ]]; then
+        apply_profile || return 1
     fi
 }
 
@@ -1729,6 +1894,17 @@ main() {
         safe_exit 0; return 0
     fi
 
+    if [[ "$MODE" == "doctor" ]]; then
+        doctor_check
+        safe_exit 0; return 0
+    fi
+
+    if [[ "$MODE" == "self-update" ]]; then
+        self_update_bugtools
+        local rc=$?
+        safe_exit "$rc"; return "$rc"
+    fi
+
     if [[ "$MODE" == "verify" ]]; then
         verify_tools
         print_summary
@@ -1736,7 +1912,7 @@ main() {
         safe_exit "$rc"; return "$rc"
     fi
 
-    echo -e "  ${DIM}Plataforma:${RESET} $OS_TYPE/$ARCH_TYPE ($PKG_MGR) | ${DIM}Modo:${RESET} $MODE | ${DIM}Categorias:${RESET} $CATEGORIES | ${DIM}Jobs:${RESET} $JOBS"
+    echo -e "  ${DIM}Plataforma:${RESET} $OS_TYPE/$ARCH_TYPE ($PKG_MGR) | ${DIM}Modo:${RESET} $MODE | ${DIM}Perfil:${RESET} $PROFILE | ${DIM}Categorias:${RESET} $CATEGORIES | ${DIM}Jobs:${RESET} $JOBS"
     echo -e "  ${DIM}Log:${RESET} $LOG_FILE"
 
     has_category "bootstrap" && [[ "$AUTO_BOOTSTRAP" == true ]] && bootstrap_runtimes
