@@ -1465,11 +1465,20 @@ parse_args() {
             --configure-path) CONFIGURE_PATH=true; shift ;;
             --dry-run)        DRY_RUN=true; shift ;;
             --no-banner)      SHOW_BANNER=false; shift ;;
-            -v|--version)     echo "${TOOL_NAME} v${TOOL_VERSION}"; exit 0 ;;
-            -h|--help)        usage; exit 0 ;;
+            -v|--version)     MODE="version"; shift ;;
+            -h|--help)        MODE="help"; shift ;;
             *)                echo "Opção desconhecida: $1"; usage; exit 1 ;;
         esac
     done
+
+    if [[ "$MODE" == "version" ]]; then
+        echo "${TOOL_NAME} v${TOOL_VERSION}"
+        exit 0
+    fi
+    if [[ "$MODE" == "help" ]]; then
+        usage
+        exit 0
+    fi
 
     if ! [[ "$JOBS" =~ ^[1-9][0-9]*$ ]]; then
         echo "Erro: --jobs deve ser um inteiro positivo (recebido: '$JOBS')"
